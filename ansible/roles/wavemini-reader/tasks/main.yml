@@ -1,0 +1,71 @@
+# Airthings Wave Mini (temperature / humidity / VOC) reader over BLE, from
+# {{ wavemini_repo }}. read_wavemini.py uses bluepy, which has no Bookworm apt
+# package and is refused system-wide by PEP 668, so it lives in a dedicated venv
+# ({{ wavemini_dir }}/venv). A launcher (`wavemini-reader`) on PATH runs the
+# script with that venv:
+#
+#   wavemini-reader SERIAL_NUMBER SAMPLE_PERIOD
+#
+# SERIAL_NUMBER is the 10-digit number under the device's magnetic backplate.
+
+- name: ensure apt cache is up to date
+  apt:
+    update_cache: yes
+
+- name: install bluepy build deps and venv tooling
+  package:
+    name:
+      - git
+      - libglib2.0-dev   # bluepy builds its bluepy-helper against glib
+      - libcap2-bin      # setcap, below
+      - python3-venv
+      - python3-dev
+    state: present
+
+- name: create install dir
+  file:
+    path: "{{ wavemini_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: check out the reader
+  git:
+    repo: "{{ wavemini_repo }}"
+    dest: "{{ wavemini_dir }}/src"
+    version: "{{ wavemini_version }}"
+
+- name: create the venv (idempotent)
+  command: python3 -m venv "{{ wavemini_dir }}/venv"
+  args:
+    creates: "{{ wavemini_dir }}/venv/bin/python"
+
+- name: install bluepy into the venv (PEP 668-safe)
+  pip:
+    name: bluepy==1.3.0
+    state: present
+    virtualenv: "{{ wavemini_dir }}/venv"
+  register: wavemini_bluepy
+
+- name: locate bluepy-helper
+  shell: "{{ wavemini_dir }}/venv/bin/python -c 'import bluepy, os; print(os.path.join(os.path.dirname(bluepy.__file__), \"bluepy-helper\"))'"
+  register: wavemini_helper
+  changed_when: false
+
+# BLE scanning needs raw HCI access; granting it to the helper lets the reader
+# run without sudo (the upstream README runs it as root).
+- name: check bluepy-helper capabilities
+  command: getcap "{{ wavemini_helper.stdout }}"
+  register: wavemini_helper_caps
+  changed_when: false
+
+- name: grant bluepy-helper raw BLE access so the reader runs as non-root
+  command: setcap cap_net_raw,cap_net_admin+eip "{{ wavemini_helper.stdout }}"
+  when: "'cap_net_admin,cap_net_raw' not in wavemini_helper_caps.stdout"
+
+- name: provide a convenience launcher on PATH
+  copy:
+    dest: /usr/local/bin/wavemini-reader
+    content: |
+      #!/bin/sh
+      exec {{ wavemini_dir }}/venv/bin/python {{ wavemini_dir }}/src/read_wavemini.py "$@"
+    mode: '0755'

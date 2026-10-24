@@ -1,0 +1,5 @@
+---
+# Where the Airthings Wave Mini reader (checkout + venv + launcher) lives on the Pi.
+wavemini_dir: /opt/wavemini-reader
+wavemini_repo: https://github.com/whacked/wavemini-reader
+wavemini_version: master
