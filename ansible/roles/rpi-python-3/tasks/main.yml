@@ -1,0 +1,76 @@
+- package:
+    name: "{{ item }}"
+    state: latest
+  with_items:
+    - build-essential
+    - checkinstall
+    - git
+    - libbz2-dev
+    - libc6-dev
+    - libdb4o-cil-dev
+    - libffi-dev
+    - libgdbm-dev
+    - libgdm-dev
+    - liblzma-dev
+    - libjpeg-dev  # require to install Pillow, required for mediapipe
+    - libncurses5-dev
+    - libncursesw5-dev
+    - libpcap-dev
+    - libreadline-dev
+    - libsqlite3-dev
+    - libssl-dev
+    - libtk8.6
+    - openssl
+    - tk-dev
+    - zlib1g-dev
+
+- name: get sources
+  block:
+  - file:
+      path: "{{ src_directory }}"
+      owner: pi
+      group: pi
+      state: directory
+  
+  - unarchive:
+      # this is needed to build the latest python with SSL support,
+      # which requires openssl 1.1.1+
+      # without this, pip is unable to pull packages from pypi
+      src: "https://github.com/openssl/openssl/archive/refs/tags/OpenSSL_1_1_1r.tar.gz"
+      dest: "{{ src_directory }}"
+      remote_src: yes
+      owner: pi
+      group: pi
+  
+  - unarchive:
+      src: "https://www.python.org/ftp/python/{{ python_version }}/Python-{{ python_version }}.tar.xz"
+      dest: "{{ src_directory }}"
+      remote_src: yes
+      owner: pi
+      group: pi
+ 
+- name: build openssl
+  block:
+  - shell: "./config"
+    args:
+      chdir: "{{ src_directory }}/openssl-OpenSSL_1_1_1r"
+
+  - shell: "make"
+    args:
+      chdir: "{{ src_directory }}/openssl-OpenSSL_1_1_1r"
+
+  - shell: "make install"
+    become: true
+    args:
+      chdir: "{{ src_directory }}/openssl-OpenSSL_1_1_1r"
+
+- name: build python
+  block:
+  # hte LD_LIBRARY_PATH is where openssl is installed
+  - shell: "LD_LIBRARY_PATH=/usr/local/lib ./configure --enable-optimizations"
+    args:
+      chdir: "{{ src_directory }}/Python-{{ python_version }}"
+
+  - shell: "make altinstall"
+    args:
+      chdir: "{{ src_directory }}/Python-{{ python_version }}"

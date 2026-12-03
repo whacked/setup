@@ -1,0 +1,15 @@
+[Unit]
+Description=MICS6814 monitor
+After=network.target
+
+[Service]
+ExecStart=./.venv/bin/python main.py --display sh1106 --height 128 --rotate 2 --interface spi --gpio-data-command 9 --spi-device 1
+WorkingDirectory=/opt/mics6814-python
+StandardOutput=inherit
+StandardError=inherit
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target
+
