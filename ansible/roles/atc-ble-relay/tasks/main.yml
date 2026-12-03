@@ -1,0 +1,57 @@
+# ATC / Mijia BLE hygrometer -> MQTT relay. Reads each configured sensor with
+# gatttool (temperature 0x2a1f, humidity 0x2a6f) and publishes to MQTT once per
+# sweep. The generic reader/wrapper scripts are committed in files/; the device
+# list and broker are host-specific and rendered from vars.
+
+- name: install BLE + MQTT tooling
+  package:
+    name:
+      - bluez
+      - mosquitto-clients
+      - jq
+      - bc
+    state: present
+
+- name: create install dir
+  file:
+    path: "{{ atc_ble_relay_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: install the gatt relay reader + loop wrapper
+  copy:
+    src: "{{ item }}"
+    dest: "{{ atc_ble_relay_dir }}/{{ item }}"
+    mode: '0755'
+  loop:
+    - gatt-relay.sh
+    - start.sh
+  notify: restart atc-ble-relay
+
+- name: render the device list (instance config)
+  template:
+    src: devices.ini.j2
+    dest: "{{ atc_ble_relay_dir }}/devices.ini"
+    mode: '0644'
+  notify: restart atc-ble-relay
+
+- name: render the relay environment file (instance config)
+  template:
+    src: atc-ble-relay.env.j2
+    dest: "{{ atc_ble_relay_dir }}/relay.env"
+    mode: '0644'
+  notify: restart atc-ble-relay
+
+- name: install the atc-ble-relay systemd unit
+  template:
+    src: atc-ble-relay.service.j2
+    dest: /etc/systemd/system/atc-ble-relay.service
+    mode: '0644'
+  notify: restart atc-ble-relay
+
+- name: enable and start atc-ble-relay.service
+  systemd:
+    name: atc-ble-relay.service
+    enabled: yes
+    state: started
+    daemon_reload: yes

@@ -24,6 +24,7 @@ capability_roles:
   # --- Bluetooth / network services ---
   plantgateway:        [plantgateway]
   xiaomi-hygrometer:   [xiaomi-mijia-hygrometer]
+  atc-ble-relay:       [atc-ble-relay]   # gatttool sweep of ATC/Mijia hygrometers -> MQTT
   wavemini:            [wavemini-reader] # Airthings Wave Mini temp/humidity/VOC reader (bluepy venv)
   python-miio:         [python-miio]
   home-assistant:      [home-assistant]

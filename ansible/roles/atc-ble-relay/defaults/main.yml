@@ -1,0 +1,13 @@
+---
+# Install location for the ATC / Mijia BLE hygrometer -> MQTT relay.
+atc_ble_relay_dir: /opt/atc-ble-relay
+
+# Site MQTT broker.
+atc_ble_relay_broker_host: "192.168.1.138"
+atc_ble_relay_broker_port: 1883
+# Seconds between polling sweeps (the wrapper's loop interval).
+atc_ble_relay_interval_seconds: 300
+
+# BLE sensors to poll. Override in host_vars/<host>.yml.
+# Each entry: address (MAC), sensorname (label), topic (MQTT topic).
+atc_ble_devices: []

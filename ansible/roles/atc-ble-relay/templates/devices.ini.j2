@@ -1,0 +1,8 @@
+# Rendered by the atc-ble-relay role from `atc_ble_devices` (host_vars).
+# Consumed by gatt-relay.sh. Lines starting with ';' are ignored.
+{% for d in atc_ble_devices %}
+[{{ d.address }}]
+sensorname={{ d.sensorname }}
+topic={{ d.topic }}
+
+{% endfor %}

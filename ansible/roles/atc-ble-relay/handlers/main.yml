@@ -1,0 +1,5 @@
+- name: restart atc-ble-relay
+  systemd:
+    name: atc-ble-relay.service
+    state: restarted
+    daemon_reload: yes

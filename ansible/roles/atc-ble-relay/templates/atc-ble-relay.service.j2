@@ -1,0 +1,17 @@
+# Managed by the atc-ble-relay Ansible role. start.sh loops gatt-relay.sh every
+# INTERVAL_SECONDS, so this stays active(running); RestartSec is crash recovery.
+[Unit]
+Description=ATC BLE temp/humidity -> MQTT relay
+After=network-online.target bluetooth.target
+Wants=network-online.target bluetooth.service
+
+[Service]
+Type=simple
+User=pi
+EnvironmentFile={{ atc_ble_relay_dir }}/relay.env
+ExecStart=/bin/bash {{ atc_ble_relay_dir }}/start.sh
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
