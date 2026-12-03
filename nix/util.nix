@@ -25,6 +25,8 @@ with pkgs; [
     atuin
     autoconf
     automake
+    bashInteractive
+    blesh
     bashplotlib
     bat
     # bazaarTools  # deprecated

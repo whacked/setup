@@ -35,6 +35,12 @@ let
         # Specifically ensure no pytest phase is executed
         pytestCheckPhase = null;
       });
+        
+      # python_on_whales = super.python_on_whales.overrideAttrs (oldAttrs: {
+      #   propagatedBuildInputs = (oldAttrs.propagatedBuildInputs or []) ++ [
+      #     self.pydantic
+      #   ];
+      # });
     };
   };
 
@@ -101,7 +107,8 @@ let
       pkgs.python3Packages.watchfiles
       pkgs.python3Packages.websockets
       python3Packages_cachew
-      custom_fastApi
+      # custom_fastApi
+      pkgs.python3Packages.fastapi
     ];
   };
 in stdenv.mkDerivation rec {
