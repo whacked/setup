@@ -1,0 +1,5 @@
+- name: restart co2meter-relay
+  systemd:
+    name: co2meter-relay.service
+    state: restarted
+    daemon_reload: yes

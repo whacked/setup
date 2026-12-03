@@ -65,3 +65,43 @@
     dest: /usr/local/bin/co2meter
     state: link
     force: yes
+
+# --- MQTT relay: publish the reading on an interval (co2meter-relay.service) ---
+# The one-shot reader above prints a sample; the relay wraps it in a loop and
+# pushes each sample to MQTT. Config is host-specific and lives in relay.env
+# (rendered from vars); the script and unit are generic.
+
+- name: install MQTT publish tooling for the relay
+  package:
+    name:
+      - mosquitto-clients
+      - jq
+    state: present
+
+- name: install the CO2 -> MQTT relay script
+  copy:
+    src: co2meter-relay.sh
+    dest: "{{ co2meter_dir }}/co2meter-relay.sh"
+    mode: '0755'
+  notify: restart co2meter-relay
+
+- name: render the relay environment file (instance config)
+  template:
+    src: co2meter-relay.env.j2
+    dest: "{{ co2meter_dir }}/relay.env"
+    mode: '0644'
+  notify: restart co2meter-relay
+
+- name: install the co2meter-relay systemd unit
+  template:
+    src: co2meter-relay.service.j2
+    dest: /etc/systemd/system/co2meter-relay.service
+    mode: '0644'
+  notify: restart co2meter-relay
+
+- name: enable and start co2meter-relay.service
+  systemd:
+    name: co2meter-relay.service
+    enabled: yes
+    state: started
+    daemon_reload: yes

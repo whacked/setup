@@ -1,0 +1,18 @@
+# Managed by the rpi-co2meter Ansible role. The unit + co2meter-relay.sh fully
+# describe the service; the script loops internally (INTERVAL_SECONDS), so this
+# stays active(running) and RestartSec is only crash recovery.
+[Unit]
+Description=CO2 meter -> MQTT relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+EnvironmentFile={{ co2meter_dir }}/relay.env
+ExecStart=/bin/bash {{ co2meter_dir }}/co2meter-relay.sh
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
