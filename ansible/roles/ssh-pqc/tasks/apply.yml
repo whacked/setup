@@ -1,0 +1,154 @@
+---
+# Make the server PQ while the OLD way in keeps working until the new way is proven:
+#   1. authorize the new key next to the old ones
+#   2. preflight: throwaway sshd on an alt port with the candidate settings; log in there
+#   3. arm a dead-man rollback timer, install the drop-in, sshd -t, reload
+#   4. fresh login on the main port (PQ-only KEX, new key) -> disarm the timer
+# Any failure in 3-4 rolls back immediately; if ansible itself loses the host,
+# the timer rolls back on its own after pqc_rollback_seconds.
+
+- name: preconditions
+  ansible.builtin.assert:
+    that:
+      - pqc_supported_pq_kex | length > 0
+      - pqc_has_include
+      - ansible_facts.service_mgr == 'systemd'
+    fail_msg: >-
+      Cannot apply here:
+      {{ 'no PQ KEX in this OpenSSH (' ~ pqc_openssh_version ~ ') -- run --tags upgrade first. ' if pqc_supported_pq_kex | length == 0 else '' }}
+      {{ 'sshd_config has no Include for ' ~ (pqc_dropin_path | dirname) ~ ' -- add it at the TOP of sshd_config by hand. ' if not pqc_has_include else '' }}
+      {{ 'service manager is ' ~ ansible_facts.service_mgr ~ ', rollback timer needs systemd.' if ansible_facts.service_mgr != 'systemd' else '' }}
+
+- name: decide target settings
+  ansible.builtin.set_fact:
+    pqc_desired_kex: "{{ pqc_supported_pq_kex + (pqc_classical_kex | select('in', pqc_server_kex) | list if pqc_allow_classical_kex | bool else []) }}"
+    # Prove things with the new key when the server can use it, else with the current one.
+    pqc_verify_key: "{{ pqc_new_privkey_file if pqc_new_key_usable else (ansible_ssh_private_key_file | default('')) }}"
+    pqc_enable_new_key_type: "{{ pqc_new_key_usable and 'mldsa' in pqc_new_key_type }}"
+
+- name: note when the new key cannot be used here
+  ansible.builtin.debug:
+    msg: >-
+      New key {{ pqc_new_pubkey_file }} ({{ pqc_new_key_type or 'missing' }}) is not usable on
+      OpenSSH {{ pqc_openssh_version }}; applying PQ key exchange only and keeping current keys.
+  when: not pqc_new_key_usable
+
+# --- 1. add the new identity alongside the old ---
+- name: authorize the new key (old keys stay)
+  ansible.builtin.lineinfile:
+    path: "{{ ansible_facts.getent_passwd[pqc_target_user][4] }}/.ssh/authorized_keys"
+    line: "{{ pqc_new_pubkey }}"
+    create: true
+    owner: "{{ pqc_target_user }}"
+    mode: '0600'
+  when: pqc_new_key_usable
+
+# --- 2. preflight on an alt port, main sshd untouched ---
+- name: preflight on alt port {{ pqc_alt_port }}
+  when: pqc_alt_port_preflight | bool
+  block:
+    - name: start throwaway sshd with candidate settings
+      # Command-line -o beats sshd_config (first value wins), so this is the live
+      # config plus exactly the settings the drop-in will add.
+      ansible.builtin.command:
+        argv: >-
+          {{ ['systemd-run', '--unit=pqc-sshd-alt', '--property=RuntimeMaxSec=600',
+              pqc_sshd_bin, '-D', '-e', '-p', pqc_alt_port | string,
+              '-o', 'PidFile=/run/pqc-sshd-alt.pid',
+              '-o', 'KexAlgorithms=' ~ (pqc_desired_kex | join(','))]
+             + (['-o', 'PubkeyAcceptedAlgorithms=+' ~ pqc_new_key_type] if pqc_enable_new_key_type else []) }}
+
+    - name: wait for the alt sshd
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ pqc_alt_port }}"
+        timeout: 15
+
+    - name: log in through the alt port
+      ansible.builtin.include_tasks: verify.yml
+      vars:
+        verify_port: "{{ pqc_alt_port }}"
+        verify_key: "{{ pqc_verify_key }}"
+        verify_kex: "{{ pqc_supported_pq_kex }}"
+        verify_label: "alt port {{ pqc_alt_port }} preflight (if this times out, a firewall may block the port: -e pqc_alt_port_preflight=false)"
+  always:
+    - name: stop throwaway sshd
+      ansible.builtin.command: systemctl stop pqc-sshd-alt.service
+      failed_when: false
+      changed_when: false
+
+# --- 3/4. apply to the main sshd under a dead-man switch ---
+- name: apply to main sshd
+  block:
+    - name: install rollback script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/pqc-ssh-rollback
+        mode: '0700'
+        content: |
+          #!/bin/sh
+          # Restore the previous {{ pqc_dropin_path }} (or remove it) and reload sshd.
+          if [ -f '{{ pqc_dropin_path }}.pqc-prev' ]; then
+            mv -f '{{ pqc_dropin_path }}.pqc-prev' '{{ pqc_dropin_path }}'
+          else
+            rm -f '{{ pqc_dropin_path }}'
+          fi
+          systemctl reload {{ pqc_sshd_service }}
+
+    - name: keep the previous drop-in for rollback
+      ansible.builtin.shell: |
+        rm -f '{{ pqc_dropin_path }}.pqc-prev'
+        if [ -f '{{ pqc_dropin_path }}' ]; then cp -p '{{ pqc_dropin_path }}' '{{ pqc_dropin_path }}.pqc-prev'; fi
+
+    - name: arm rollback timer ({{ pqc_rollback_seconds }}s)
+      ansible.builtin.shell: |
+        systemctl stop pqc-ssh-rollback.timer pqc-ssh-rollback.service 2>/dev/null
+        systemctl reset-failed pqc-ssh-rollback.service 2>/dev/null
+        systemd-run --unit=pqc-ssh-rollback --timer-property=AccuracySec=1s --on-active={{ pqc_rollback_seconds }} /usr/local/sbin/pqc-ssh-rollback
+
+    - name: install PQ drop-in
+      ansible.builtin.template:
+        src: 40-pqc.conf.j2
+        dest: "{{ pqc_dropin_path }}"
+        mode: '0644'
+
+    - name: validate full sshd config
+      ansible.builtin.command: sshd -t
+      changed_when: false
+
+    - name: check the drop-in actually wins (no earlier KexAlgorithms line)
+      ansible.builtin.command: sshd -T
+      changed_when: false
+      register: pqc_sshd_t_new
+      failed_when: >-
+        (pqc_sshd_t_new.stdout | regex_findall('^kexalgorithms (\S+)', multiline=True, ignorecase=True) | first)
+        != (pqc_desired_kex | join(','))
+
+    - name: reload sshd (existing sessions are kept)
+      ansible.builtin.systemd:
+        name: "{{ pqc_sshd_service }}"
+        state: reloaded
+
+    - name: log in fresh on the main port
+      ansible.builtin.include_tasks: verify.yml
+      vars:
+        verify_port: "{{ ansible_port | default(22) }}"
+        verify_key: "{{ pqc_verify_key }}"
+        verify_kex: "{{ pqc_supported_pq_kex }}"
+        verify_label: "main port, PQ-only KEX"
+
+    - name: disarm rollback timer
+      ansible.builtin.shell: |
+        systemctl stop pqc-ssh-rollback.timer
+        rm -f '{{ pqc_dropin_path }}.pqc-prev'
+
+  rescue:
+    - name: roll back now
+      ansible.builtin.shell: |
+        systemctl stop pqc-ssh-rollback.timer 2>/dev/null
+        /usr/local/sbin/pqc-ssh-rollback
+
+    - name: report failure
+      ansible.builtin.fail:
+        msg: >-
+          Applying PQ settings failed and was rolled back
+          ({{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('')) }}).

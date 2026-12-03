@@ -1,0 +1,46 @@
+---
+# Close the old path: remove OLD public keys from the target user's
+# authorized_keys -- only after a fresh login with the NEW key succeeds.
+- name: preconditions for revoking old keys
+  ansible.builtin.assert:
+    that:
+      - pqc_revoke_pubkey_files | length > 0
+      - pqc_new_key_usable
+      - pqc_new_key_authorized
+      - pqc_new_pubkey.split()[1] not in pqc_revoke_blobs
+    fail_msg: >-
+      Refusing to revoke: set pqc_revoke_pubkey_files, and make sure the new key
+      ({{ pqc_new_pubkey_file }}) is usable on this server and already authorized
+      (run --tags apply first). The new key must not be in the revoke list.
+
+- name: prove the new key logs in (PQ KEX, new key only)
+  ansible.builtin.include_tasks: verify.yml
+  vars:
+    verify_port: "{{ ansible_port | default(22) }}"
+    verify_key: "{{ pqc_new_privkey_file }}"
+    verify_kex: "{{ pqc_supported_pq_kex }}"
+    verify_label: "new key before revoking old"
+
+- name: remove old keys from authorized_keys
+  ansible.builtin.lineinfile:
+    path: "{{ ansible_facts.getent_passwd[pqc_target_user][4] }}/.ssh/authorized_keys"
+    regexp: '(^|\s){{ item | regex_escape }}(\s|$)'
+    state: absent
+    backup: true
+  loop: "{{ pqc_revoke_blobs_present }}"
+  loop_control:
+    label: "{{ item[:24] }}..."
+
+- name: prove the new key still logs in after revoking
+  ansible.builtin.include_tasks: verify.yml
+  vars:
+    verify_port: "{{ ansible_port | default(22) }}"
+    verify_key: "{{ pqc_new_privkey_file }}"
+    verify_kex: "{{ pqc_supported_pq_kex }}"
+    verify_label: "new key after revoking old"
+
+- name: reminder
+  ansible.builtin.debug:
+    msg: >-
+      Old keys removed for {{ pqc_target_user }}. Switch this host's
+      ansible_ssh_private_key_file to {{ pqc_new_privkey_file }} for future runs.

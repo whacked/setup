@@ -10,3 +10,7 @@ host_vars/*
 # Captured IR remotes (.ir) are appliance-specific local data; keep them local.
 # The ir-blaster role deploys whatever .ir files exist here at run time.
 roles/*/files/remotes/*.ir
+
+# PQC SSH rollout: per-host audit log (hostnames/IPs) stays local.
+!inventory/*.example.ini
+pqc-status/

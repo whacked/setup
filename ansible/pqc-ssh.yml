@@ -1,0 +1,25 @@
+# Move SSH servers to post-quantum crypto. See PQC-SSH.md.
+#
+#   ansible-playbook -i inventory/pqc.ini pqc-ssh.yml                     # audit only (default)
+#   ansible-playbook -i inventory/pqc.ini pqc-ssh.yml -l web1 --tags upgrade
+#   ansible-playbook -i inventory/pqc.ini pqc-ssh.yml -l web1 --tags apply
+#   ansible-playbook -i inventory/pqc.ini pqc-ssh.yml -l web1 --tags revoke-old
+#
+# Mutating phases are tagged `never` and run only when named. Every run audits
+# first and records a line in pqc-status/status.jsonl (the checklist).
+---
+- name: post-quantum SSH
+  hosts: all
+  become: true
+  tasks:
+    - ansible.builtin.import_role: {name: ssh-pqc, tasks_from: audit}
+      tags: [always]
+    - ansible.builtin.import_role: {name: ssh-pqc, tasks_from: upgrade}
+      tags: [never, upgrade]
+    - ansible.builtin.import_role: {name: ssh-pqc, tasks_from: apply}
+      tags: [never, apply]
+    - ansible.builtin.import_role: {name: ssh-pqc, tasks_from: revoke_old}
+      tags: [never, revoke-old]
+    - name: re-audit after changes
+      ansible.builtin.import_role: {name: ssh-pqc, tasks_from: audit}
+      tags: [never, upgrade, apply, revoke-old]

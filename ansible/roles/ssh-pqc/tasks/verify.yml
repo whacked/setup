@@ -1,0 +1,34 @@
+---
+# Controller-side FRESH login (no ControlMaster reuse), so it proves that a new
+# connection works with the settings now live on the server -- not the one ansible
+# already holds open. Inputs: verify_port, verify_key ('' = default identities),
+# verify_kex (list; [] = client defaults), verify_label.
+- name: "verify fresh login: {{ verify_label }}"
+  delegate_to: localhost
+  become: false
+  vars:
+    _host: "{{ ansible_host | default(inventory_hostname) }}"
+    _main_port: "{{ ansible_port | default(22) | int }}"
+    # Look up the host key under the MAIN port's known_hosts name, so the alt-port
+    # sshd (same host keys) is checked against the key we already trust.
+    _alias: "{{ _host if _main_port == 22 else '[' ~ _host ~ ']:' ~ _main_port }}"
+    _argv: >-
+      {{ ['ssh', '-F', pqc_verify_ssh_config, '-S', 'none', '-o', 'ControlMaster=no',
+          '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=accept-new',
+          '-o', 'HostKeyAlias=' ~ _alias,
+          '-p', verify_port | string]
+         + (['-o', 'PubkeyAcceptedAlgorithms=+' ~ pqc_new_key_type]
+            if verify_key and verify_key == pqc_new_privkey_file and 'mldsa' in pqc_new_key_type else [])
+         + (['-o', 'KexAlgorithms=' ~ (verify_kex | join(','))] if verify_kex | length > 0 else [])
+         + (['-o', 'IdentitiesOnly=yes', '-i', verify_key | expanduser] if verify_key else [])
+         + pqc_verify_extra_args
+         + ['-v', pqc_target_user ~ '@' ~ _host, 'echo pqc-verify-ok'] }}
+  ansible.builtin.command:
+    argv: "{{ _argv }}"
+  changed_when: false
+  register: pqc_verify
+  failed_when: "'pqc-verify-ok' not in pqc_verify.stdout"
+
+- name: "negotiated: {{ verify_label }}"
+  ansible.builtin.debug:
+    msg: "{{ pqc_verify.stderr_lines | select('search', 'kex: algorithm:|Authenticated to|Server accepts key') | list }}"

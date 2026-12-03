@@ -1,0 +1,9 @@
+# Managed by ~/setup/ansible roles/ssh-pqc -- post-quantum SSH settings.
+# Revert: delete this file and `systemctl reload {{ pqc_sshd_service }}`.
+# sshd uses the FIRST value it reads for each keyword, so this drop-in must be
+# included before any conflicting line in sshd_config (the role verifies this).
+KexAlgorithms {{ pqc_desired_kex | join(',') }}
+{% if pqc_enable_new_key_type %}
+# Accept the new PQ identity's key type (harmless where it is already default).
+PubkeyAcceptedAlgorithms +{{ pqc_new_key_type }}
+{% endif %}

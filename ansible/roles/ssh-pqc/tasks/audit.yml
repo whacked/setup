@@ -1,0 +1,133 @@
+---
+# Read-only: discover the server's OpenSSH capabilities and effective config,
+# classify the host, and append one line to the controller-side checklist.
+
+- name: read sshd version, supported algorithms, layout
+  ansible.builtin.shell: "{{ item }}"
+  # Ask sshd itself, not the ssh client: the client package may be absent
+  # (e.g. Debian sid) or a different version. `sshd -t -o X=alg` rejects unknown
+  # algorithms; old sshd prints its version in the usage text for -V.
+  loop:
+    - (sshd -V 2>&1 || true; ssh -V 2>&1 || true) | grep -m1 OpenSSH_          # 0
+    - for a in {{ (pqc_kex_preference + pqc_classical_kex) | join(' ') }}; do sshd -t -o KexAlgorithms=$a >/dev/null 2>&1 && echo $a; done; true   # 1
+    - for a in {{ pqc_mldsa_algos | join(' ') }}; do sshd -t -o PubkeyAcceptedAlgorithms=$a >/dev/null 2>&1 && echo $a; done; true            # 2
+    - command -v sshd || echo /usr/sbin/sshd                         # 3
+    - grep -Ei '^[[:space:]]*Include[[:space:]]' /etc/ssh/sshd_config || true   # 4
+    - for s in ssh sshd; do systemctl cat "$s.service" >/dev/null 2>&1 && { echo "$s"; break; }; done; true  # 5
+  changed_when: false
+  register: pqc_probe
+
+- name: read effective sshd config
+  ansible.builtin.command: sshd -T
+  changed_when: false
+  register: pqc_sshd_t
+
+- name: look up target user's home
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ pqc_target_user }}"
+
+- name: read target user's authorized_keys
+  ansible.builtin.slurp:
+    src: "{{ ansible_facts.getent_passwd[pqc_target_user][4] }}/.ssh/authorized_keys"
+  register: pqc_authkeys_raw
+  failed_when: false
+
+- name: derive capability facts
+  vars:
+    _r: "{{ pqc_probe.results | map(attribute='stdout') | list }}"
+    _service: "{{ _r[5] | trim }}"
+  ansible.builtin.set_fact:
+    pqc_openssh_version: "{{ (_r[0] | regex_findall('OpenSSH_([0-9][0-9.p]*)') + ['unknown']) | first }}"
+    pqc_server_kex: "{{ _r[1].splitlines() }}"
+    pqc_server_keytypes: "{{ _r[2].splitlines() }}"
+    pqc_sshd_bin: "{{ _r[3] | trim }}"
+    pqc_has_include: "{{ (pqc_dropin_path | dirname) in _r[4] }}"
+    pqc_sshd_service: "{{ _service if _service else ('ssh' if ansible_facts.os_family == 'Debian' else 'sshd') }}"
+    pqc_effective_kex: "{{ (pqc_sshd_t.stdout | regex_findall('^kexalgorithms (\\S+)', multiline=True, ignorecase=True) | first).split(',') }}"
+    pqc_effective_pubkey_algos: "{{ (pqc_sshd_t.stdout | regex_findall('^pubkeyaccepted(?:algorithms|keytypes) (\\S+)', multiline=True, ignorecase=True) + ['']) | first }}"
+    pqc_authorized_blobs: >-
+      {{ (pqc_authkeys_raw.content | default('') | b64decode).splitlines()
+         | map('regex_findall', '(?:ssh-|ecdsa-|sk-)\S+\s+(\S+)') | select | map('first') | list }}
+
+- name: derive PQ readiness
+  vars:
+    _new_pub: "{{ lookup('ansible.builtin.file', pqc_new_pubkey_file, errors='ignore') | default('', true) }}"
+  ansible.builtin.set_fact:
+    pqc_supported_pq_kex: "{{ pqc_kex_preference | select('in', pqc_server_kex) | list }}"
+    pqc_mldsa_supported: "{{ pqc_server_keytypes | length > 0 }}"
+    pqc_mldsa_enabled: "{{ pqc_server_keytypes | select('in', pqc_effective_pubkey_algos.split(',')) | list | length > 0 }}"
+    pqc_new_pubkey: "{{ _new_pub | trim }}"
+    pqc_new_key_type: "{{ (_new_pub.split() + [''])[0] }}"
+    pqc_new_key_authorized: "{{ _new_pub != '' and _new_pub.split()[1] in pqc_authorized_blobs }}"
+    pqc_revoke_blobs: >-
+      {{ query('ansible.builtin.file', *pqc_revoke_pubkey_files)
+         | map('regex_findall', '^\S+\s+(\S+)') | select | map('first') | list }}
+
+- name: which old keys are still authorized
+  ansible.builtin.set_fact:
+    pqc_revoke_blobs_present: "{{ pqc_revoke_blobs | select('in', pqc_authorized_blobs) | list }}"
+
+- name: classify host
+  vars:
+    _pq_only: "{{ pqc_effective_kex | reject('in', pqc_kex_preference) | list | length == 0 }}"
+    _pq_first: "{{ pqc_effective_kex[0] in pqc_kex_preference }}"
+    _new_key_usable: "{{ pqc_new_key_type != '' and ('mldsa' not in pqc_new_key_type or pqc_new_key_type in pqc_server_keytypes) }}"
+  ansible.builtin.set_fact:
+    pqc_new_key_usable: "{{ _new_key_usable }}"
+    pqc_verdict: >-
+      {{ 'NO_PQ_SUPPORT' if pqc_supported_pq_kex | length == 0
+         else 'PQ_ONLY' if _pq_only
+         else 'PQ_PREFERRED' if _pq_first
+         else 'PQ_AVAILABLE' }}
+    pqc_next_step: >-
+      {{ 'upgrade (then re-audit; if still NO_PQ_SUPPORT: OS upgrade or parallel sshd build -- discuss)'
+           if pqc_supported_pq_kex | length == 0
+         else 'apply' if (not _pq_only and not (pqc_allow_classical_kex | bool))
+                       or (_new_key_usable and not pqc_new_key_authorized)
+                       or (_new_key_usable and pqc_new_key_type not in pqc_effective_pubkey_algos.split(','))
+         else 'revoke-old' if _new_key_usable and pqc_revoke_blobs_present | length > 0
+         else 'done (PQ KEX; PQ identity needs OpenSSH >= 10.6 here)' if not _new_key_usable
+         else 'done' }}
+
+- name: summary
+  ansible.builtin.debug:
+    msg:
+      - "OpenSSH {{ pqc_openssh_version }} ({{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}), service={{ pqc_sshd_service }}, drop-in Include={{ pqc_has_include }}"
+      - "PQ KEX supported: {{ pqc_supported_pq_kex | join(', ') or 'NONE' }}"
+      - "effective KexAlgorithms: {{ pqc_effective_kex | join(',') }}"
+      - "ML-DSA keys: sshd accepts {{ pqc_server_keytypes | join(', ') or 'none' }}; enabled={{ pqc_mldsa_enabled }}"
+      - "new key ({{ pqc_new_key_type or 'missing: ' ~ pqc_new_pubkey_file }}): usable={{ pqc_new_key_usable }} authorized={{ pqc_new_key_authorized }}"
+      - "old keys still authorized: {{ pqc_revoke_blobs_present | length }}"
+      - "VERDICT {{ pqc_verdict }} -> next: {{ pqc_next_step }}"
+
+- name: append checklist line
+  delegate_to: localhost
+  become: false
+  throttle: 1
+  block:
+    - name: ensure status dir
+      ansible.builtin.file:
+        path: "{{ pqc_status_file | dirname }}"
+        state: directory
+    - name: append status
+      ansible.builtin.lineinfile:
+        path: "{{ pqc_status_file }}"
+        create: true
+        insertafter: EOF
+        line: >-
+          {{ {'ts': lookup('ansible.builtin.pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ'),
+              'host': inventory_hostname,
+              'addr': ansible_host | default(inventory_hostname),
+              'port': ansible_port | default(22),
+              'user': pqc_target_user,
+              'os': ansible_facts.distribution ~ ' ' ~ ansible_facts.distribution_version,
+              'openssh': pqc_openssh_version,
+              'pq_kex_supported': pqc_supported_pq_kex,
+              'kex_effective': pqc_effective_kex,
+              'mldsa_supported': pqc_mldsa_supported,
+              'mldsa_enabled': pqc_mldsa_enabled,
+              'new_key_authorized': pqc_new_key_authorized,
+              'old_keys_authorized': pqc_revoke_blobs_present | length,
+              'verdict': pqc_verdict,
+              'next_step': pqc_next_step} | to_json }}

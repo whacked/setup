@@ -1,0 +1,52 @@
+---
+# --- identities (controller-side paths) ---
+# New PQ identity to authorize. Create it with `pqc-keygen` (see PQC-SSH.md).
+pqc_new_pubkey_file: "~/.ssh/id_mldsa44_ed25519.pub"
+pqc_new_privkey_file: "{{ pqc_new_pubkey_file | regex_replace('\\.pub$', '') }}"
+# OLD public keys to remove in the `revoke-old` phase, e.g. ["~/.ssh/id_ed25519.pub"].
+pqc_revoke_pubkey_files: []
+# Remote account whose authorized_keys is managed (default: the login user).
+pqc_target_user: "{{ ansible_user | default(lookup('env', 'USER')) }}"
+
+# --- key exchange ---
+# Hybrid PQ KEX, most preferred first. Intersected with what the server supports
+# (sntrup761 needs OpenSSH >= 8.5, mlkem768 >= 9.9).
+pqc_kex_preference:
+  - mlkem768x25519-sha256
+  - sntrup761x25519-sha512
+  - sntrup761x25519-sha512@openssh.com
+# false = PQ-only: clients that cannot do PQ KEX are refused. true = keep these
+# classical algorithms after the PQ ones (PQ preferred, not enforced).
+pqc_allow_classical_kex: false
+pqc_classical_kex:
+  - curve25519-sha256
+  - curve25519-sha256@libssh.org
+
+# ML-DSA-44+Ed25519 hybrid signature key names. OpenSSH 10.6 made it standard and
+# on by default as `ssh-mldsa44-ed25519`; 10.4-10.5 had an experimental, off-by-
+# default `...@openssh.com` variant whose keys are NOT accepted by 10.6.
+# The audit asks sshd which of these it accepts.
+pqc_mldsa_algos:
+  - ssh-mldsa44-ed25519
+  - ssh-mldsa44-ed25519-cert
+  - ssh-mldsa44-ed25519@openssh.com
+  - ssh-mldsa44-ed25519-cert-v01@openssh.com
+
+# --- sshd change safety ---
+pqc_dropin_path: /etc/ssh/sshd_config.d/40-pqc.conf
+# Dead-man switch: the change is reverted automatically unless verification
+# disarms it within this many seconds.
+pqc_rollback_seconds: 300
+# Before touching the main sshd, start a throwaway sshd with the candidate
+# settings on this port and log in through it. Disable if a firewall blocks it.
+pqc_alt_port_preflight: true
+pqc_alt_port: 2222
+
+# --- controller-side verification logins ---
+# Fresh connections (no ControlMaster reuse). /dev/null ignores ~/.ssh/config so
+# config IdentityFile entries cannot mask a broken new key; point this at your
+# config (and set pqc_verify_extra_args) if hosts need ProxyJump/aliases.
+pqc_verify_ssh_config: /dev/null
+pqc_verify_extra_args: []
+
+pqc_status_file: "{{ lookup('env', 'PQC_STATUS_FILE') | default(playbook_dir ~ '/pqc-status/status.jsonl', true) }}"

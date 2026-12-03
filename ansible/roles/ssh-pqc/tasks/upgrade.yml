@@ -1,0 +1,38 @@
+---
+# Upgrade openssh-server from the distro's own repos. Config is untouched, and
+# sshd's restart does not drop existing sessions (ansible's included). If the
+# distro has nothing PQ-capable, the re-audit says so: next step is an OS upgrade
+# or a parallel newer sshd -- deliberately not automated here.
+- name: upgrade openssh (Debian family)
+  ansible.builtin.apt:
+    name: [openssh-server, openssh-client]
+    state: latest
+    only_upgrade: true
+    update_cache: true
+  when: ansible_facts.os_family == 'Debian'
+  register: pqc_pkg_deb
+
+- name: upgrade openssh (other families)
+  ansible.builtin.package:
+    name: [openssh-server, openssh-clients]
+    state: latest
+  when: ansible_facts.os_family != 'Debian'
+  register: pqc_pkg_other
+
+- name: validate sshd config against the new binary
+  ansible.builtin.command: sshd -t
+  changed_when: false
+
+- name: make sure sshd is running the new binary
+  ansible.builtin.systemd:
+    name: "{{ pqc_sshd_service }}"
+    state: restarted
+  when: pqc_pkg_deb is changed or pqc_pkg_other is changed
+
+- name: verify a new login still works after the upgrade
+  ansible.builtin.include_tasks: verify.yml
+  vars:
+    verify_port: "{{ ansible_port | default(22) }}"
+    verify_key: "{{ ansible_ssh_private_key_file | default('') }}"
+    verify_kex: []
+    verify_label: "post-upgrade, current credentials"
