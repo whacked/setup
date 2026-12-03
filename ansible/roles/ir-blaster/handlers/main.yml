@@ -1,0 +1,6 @@
+---
+- name: restart pigpiod
+  systemd:
+    name: pigpiod
+    daemon_reload: yes
+    state: restarted

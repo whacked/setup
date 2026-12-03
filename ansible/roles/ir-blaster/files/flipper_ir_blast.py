@@ -21,6 +21,12 @@ Diagnostics (no .ir file needed):
     flipper_ir_blast.py --nec 0x00 0x0C      transmit a NEC frame (sanity-check a receiver)
 
 Requires the pigpio daemon (sudo systemctl start pigpiod) and python3-pigpio.
+
+NOTE: pigpio times its DMA from a hardware peripheral; the default is PWM, which
+is the same block the Pi's onboard 3.5mm analog audio uses -- so a blast and the
+headphone jack fight over it (loud noise on the jack). Run pigpiod with `-t 1`
+to move it to PCM and leave PWM free for audio (the ir-blaster Ansible role
+installs a systemd drop-in that does this).
 """
 import argparse
 import sys
@@ -334,7 +340,14 @@ def main(argv=None):
         play(pi, args.gpio, args.freq, match[0], args.repeat, args.gap, args.loop)
         return 0
     finally:
-        carrier_off(pi, args.gpio)
+        # Leave the LED line low with a plain GPIO write -- NOT hardware_PWM --
+        # so the normal wave-based blast path never touches the PWM peripheral.
+        # That block also drives the Pi's onboard 3.5mm analog audio; poking it
+        # (even to switch PWM "off") clicks/scrambles whatever is playing on the
+        # headphone jack. The --carrier/--blink diagnostics legitimately use
+        # hardware PWM and switch it off in their own finally blocks first.
+        pi.set_mode(args.gpio, pigpio.OUTPUT)
+        pi.write(args.gpio, 0)
         pi.stop()
 
 

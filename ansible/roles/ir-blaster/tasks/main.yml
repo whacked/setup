@@ -15,9 +15,30 @@
       - python3-pigpio  # Python module that talks to the daemon
     state: present
 
+- name: pigpiod drop-in dir
+  file:
+    path: /etc/systemd/system/pigpiod.service.d
+    state: directory
+    mode: '0755'
+
+# pigpio times its DMA from a hardware peripheral. The default (PWM) is the same
+# block the Pi's onboard 3.5mm analog audio uses, so an IR blast and the
+# headphone jack fight over it (loud noise on the jack during transmission).
+# `-t 1` moves pigpio to the PCM peripheral, leaving PWM free for analog audio.
+- name: pin pigpiod timing to PCM so PWM stays free for analog audio
+  copy:
+    dest: /etc/systemd/system/pigpiod.service.d/audio-coexist.conf
+    content: |
+      [Service]
+      ExecStart=
+      ExecStart=/usr/bin/pigpiod -l -t 1
+    mode: '0644'
+  notify: restart pigpiod
+
 - name: enable and start pigpiod (GPIO access; must be up at boot)
   systemd:
     name: pigpiod
+    daemon_reload: yes
     enabled: yes
     state: started
 
