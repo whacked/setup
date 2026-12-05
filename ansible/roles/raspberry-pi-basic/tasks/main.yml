@@ -8,6 +8,7 @@
     - bluetooth
     - build-essential
     - emacs
+    - git          # not in Raspberry Pi OS Lite; several capability roles clone repos
     - gnuplot
     - golang
     - htop

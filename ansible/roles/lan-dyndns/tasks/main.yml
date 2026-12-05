@@ -1,0 +1,129 @@
+---
+- name: require the TSIG secret
+  assert:
+    that: lan_dyndns_tsig_secret is defined and lan_dyndns_tsig_secret | length > 0
+    fail_msg: >-
+      lan_dyndns_tsig_secret is not set. Put the DSM-exported key file at
+      ~/.config/lan-dyndns/lan-dyndns.key (see group_vars/pi_hosts/lan-dyndns.yml).
+
+- name: install nsupdate / dig
+  apt:
+    name: dnsutils   # provides nsupdate + dig on buster..bookworm
+    state: present
+
+- name: install TSIG key
+  template:
+    src: lan-dyndns.key.j2
+    dest: /etc/lan-dyndns.key
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: install update script
+  template:
+    src: lan-dyndns-update.sh.j2
+    dest: /usr/local/sbin/lan-dyndns-update
+    mode: "0755"
+
+- name: install systemd service + timer
+  copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: lan-dyndns.service
+      content: |
+        [Unit]
+        Description=Register {{ lan_dyndns_name }}.{{ lan_dyndns_zone }} on {{ lan_dyndns_server }}
+        Wants=network-online.target
+        After=network-online.target
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/lan-dyndns-update
+    - name: lan-dyndns.timer
+      content: |
+        [Unit]
+        Description=Periodic lan-dyndns re-registration
+        [Timer]
+        OnBootSec=30s
+        OnUnitActiveSec={{ lan_dyndns_interval }}
+        [Install]
+        WantedBy=timers.target
+
+- name: enable timer
+  systemd:
+    name: lan-dyndns.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"   # unit file doesn't exist yet in --check
+
+# --- re-register immediately on DHCP/link changes -------------------------
+- name: detect network stack
+  stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/NetworkManager/dispatcher.d
+    - /lib/dhcpcd/dhcpcd-hooks
+  register: netstack
+
+- name: set network-stack facts
+  set_fact:
+    lan_dyndns_has_nm: "{{ netstack.results[0].stat.exists }}"
+    lan_dyndns_has_dhcpcd: "{{ netstack.results[1].stat.exists }}"
+
+- name: NetworkManager dispatcher hook
+  when: lan_dyndns_has_nm | bool
+  copy:
+    dest: /etc/NetworkManager/dispatcher.d/90-lan-dyndns
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      case "$2" in up|dhcp4-change|connectivity-change) systemctl start --no-block lan-dyndns.service ;; esac
+
+- name: dhcpcd hook
+  when: lan_dyndns_has_dhcpcd | bool
+  copy:
+    dest: /lib/dhcpcd/dhcpcd-hooks/90-lan-dyndns
+    mode: "0644"
+    content: |
+      case "$reason" in BOUND|RENEW|REBIND|REBOOT|INFORM) systemctl start --no-block lan-dyndns.service ;; esac
+
+# --- resolver: DiskStation first, router fallback ---------------------------
+- name: resolver via NetworkManager (bookworm+)
+  when: lan_dyndns_manage_resolver | bool and lan_dyndns_has_nm | bool
+  copy:
+    dest: /etc/NetworkManager/conf.d/90-lan-dyndns-dns.conf
+    mode: "0644"
+    content: |
+      [global-dns]
+
+      [global-dns-domain-*]
+      servers={{ lan_dyndns_resolvers | join(',') }}
+  notify: reload NetworkManager
+
+- name: resolver via dhcpcd (buster/bullseye)
+  when: lan_dyndns_manage_resolver | bool and not (lan_dyndns_has_nm | bool) and lan_dyndns_has_dhcpcd | bool
+  blockinfile:
+    path: /etc/dhcpcd.conf
+    marker: "# {mark} lan-dyndns"
+    block: |
+      static domain_name_servers={{ lan_dyndns_resolvers | join(' ') }}
+  notify: restart dhcpcd
+
+- name: flush handlers so the new resolver is live before capability roles
+  meta: flush_handlers
+
+- name: register now
+  command: /usr/local/sbin/lan-dyndns-update --force
+  register: lan_dyndns_now
+  changed_when: "'registered' in lan_dyndns_now.stdout"
+
+- name: verify the record resolves via the Pi's own resolver
+  command: "getent hosts {{ lan_dyndns_name }}.{{ lan_dyndns_zone }}"
+  changed_when: false
+  register: lan_dyndns_verify
+  retries: 3
+  delay: 3
+  until: lan_dyndns_verify.rc == 0

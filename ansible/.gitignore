@@ -14,3 +14,6 @@ roles/*/files/remotes/*.ir
 # PQC SSH rollout: per-host audit log (hostnames/IPs) stays local.
 !inventory/*.example.ini
 pqc-status/
+
+# Secrets must never land in group_vars; lan-dyndns reads its key from ~/.config.
+group_vars/*/vault.yml

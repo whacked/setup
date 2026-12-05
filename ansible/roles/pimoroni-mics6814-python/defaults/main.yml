@@ -1,1 +1,7 @@
 install_dir: "/opt/mics6814-python"
+
+# MQTT target + where this sensor sits (published as payload "location").
+# location.lock in install_dir can still override at runtime (last line wins).
+mics6814_mqtt_broker_host: "mqtt.home.arpa"   # CNAME -> diskstation (lan-dyndns)
+mics6814_mqtt_broker_port: 1883
+mics6814_location: ""

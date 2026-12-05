@@ -4,7 +4,7 @@ co2meter_dir: /opt/co2meter
 
 # --- MQTT relay (co2meter-relay.service) ---
 # Site MQTT broker the reading is published to.
-co2meter_mqtt_broker_host: "192.168.1.138"
+co2meter_mqtt_broker_host: "mqtt.home.arpa"   # CNAME -> diskstation.home.arpa (lan-dyndns)
 co2meter_mqtt_broker_port: 1883
 co2meter_mqtt_topic: "environment/sensors/co2meter"
 # Per-placement label included in each payload; override in host_vars/<host>.yml.

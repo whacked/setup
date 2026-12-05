@@ -31,8 +31,8 @@ except ImportError:
 
 # <mqtt>
 # Broker settings
-BROKER_HOST = "192.168.1.138"
-BROKER_PORT = 1883
+BROKER_HOST = os.environ.get('BROKER_HOST', 'mqtt.home.arpa')
+BROKER_PORT = int(os.environ.get('BROKER_PORT', '1883'))
 TOPIC = f"environment/sensors/{socket.gethostname()}_mics6418"
 LOCATION = os.environ.get('LOCATION')
 

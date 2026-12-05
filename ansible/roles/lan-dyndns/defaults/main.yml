@@ -1,0 +1,23 @@
+---
+# lan-dyndns: each Pi registers <name>.<zone> -> its current IPv4 on the
+# DiskStation DNS server (BIND, DSM "DNS Server" package) via signed nsupdate.
+# The DiskStation is the single fixed-address anchor on the LAN.
+
+lan_dyndns_server: "192.168.1.20"
+lan_dyndns_zone: "home.arpa"
+lan_dyndns_name: "{{ inventory_hostname }}"   # registers rpi3-2.home.arpa etc.
+lan_dyndns_ttl: 300
+lan_dyndns_interval: "5min"
+
+# TSIG key as created in DSM -> DNS Server -> Keys.
+lan_dyndns_key_name: "lan-dyndns"
+lan_dyndns_key_algorithm: "hmac-sha512"
+# lan_dyndns_tsig_secret: read from ~/.config/lan-dyndns/lan-dyndns.key by
+#   group_vars/pi_hosts/lan-dyndns.yml (key file stays outside the repo).
+
+# Point the Pi's resolver at the DiskStation first, router as fallback, so
+# *.home.arpa (incl. mqtt.home.arpa) resolves on the Pi.
+lan_dyndns_manage_resolver: true
+lan_dyndns_resolvers:
+  - "{{ lan_dyndns_server }}"
+  - "192.168.1.1"

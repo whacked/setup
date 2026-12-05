@@ -1,0 +1,7 @@
+---
+# lan-dyndns TSIG secret is read from a BIND key file kept OUTSIDE the repo
+# (as exported from DSM -> DNS Server -> Keys). Override the path per machine
+# with -e lan_dyndns_keyfile=... if needed.
+lan_dyndns_keyfile: "~/.config/lan-dyndns/lan-dyndns.key"
+lan_dyndns_tsig_secret: >-
+  {{ lookup('file', lan_dyndns_keyfile) | regex_search('secret\s+"([^"]+)"', '\1') | first }}

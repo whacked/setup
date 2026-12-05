@@ -1,0 +1,9 @@
+---
+- name: reload NetworkManager
+  systemd:
+    name: NetworkManager
+    state: reloaded
+
+- name: restart dhcpcd
+  # `-n` re-reads dhcpcd.conf and rebinds without tearing the link down.
+  command: dhcpcd -n

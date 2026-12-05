@@ -1,13 +1,16 @@
 [Unit]
 Description=MICS6814 monitor
-After=network.target
+Wants=network-online.target
+After=network-online.target
 
 [Service]
-ExecStart=./.venv/bin/python main.py --display sh1106 --height 128 --rotate 2 --interface spi --gpio-data-command 9 --spi-device 1
+ExecStart=/opt/mics6814-python/.venv/bin/python main.py --display sh1106 --height 128 --rotate 2 --interface spi --gpio-data-command 9 --spi-device 1
 WorkingDirectory=/opt/mics6814-python
+EnvironmentFile=-/opt/mics6814-python/relay.env
 StandardOutput=inherit
 StandardError=inherit
 Restart=always
+RestartSec=10
 User=pi
 
 [Install]

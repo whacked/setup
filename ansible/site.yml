@@ -10,7 +10,10 @@
 - hosts: pi_hosts
   become: true
   roles:
-    - raspberry-pi-basic            # base setup, always applied
+    - role: raspberry-pi-basic      # base setup, always applied
+      tags: [base]
+    - role: lan-dyndns              # <host>.home.arpa self-registration + resolver
+      tags: [lan-dyndns]
 
   tasks:
     - name: warn on unknown capabilities (typos / missing role mapping)

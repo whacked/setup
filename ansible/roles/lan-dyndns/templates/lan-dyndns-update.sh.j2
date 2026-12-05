@@ -1,0 +1,34 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Register {{ lan_dyndns_name }}.{{ lan_dyndns_zone }} -> this host's current LAN IPv4
+# on {{ lan_dyndns_server }}. No-op if the record already matches.
+set -eu
+
+SERVER="{{ lan_dyndns_server }}"
+ZONE="{{ lan_dyndns_zone }}"
+FQDN="{{ lan_dyndns_name }}.{{ lan_dyndns_zone }}"
+TTL="{{ lan_dyndns_ttl }}"
+KEYFILE=/etc/lan-dyndns.key
+
+log() { logger -t lan-dyndns "$*"; echo "$*"; }
+
+# Source address the kernel would use to reach the DNS server = our LAN IP.
+IP=$(ip -4 route get "$SERVER" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)
+if [ -z "$IP" ]; then
+  log "no route to $SERVER yet; skipping"
+  exit 0
+fi
+
+CURRENT=$(dig +short +time=3 +tries=2 @"$SERVER" "$FQDN" A 2>/dev/null | head -n1 || true)
+if [ "$CURRENT" = "$IP" ] && [ "${1:-}" != "--force" ]; then
+  exit 0
+fi
+
+nsupdate -k "$KEYFILE" <<EOF
+server $SERVER
+zone $ZONE
+update delete $FQDN A
+update add $FQDN $TTL A $IP
+send
+EOF
+log "registered $FQDN -> $IP (was: ${CURRENT:-none})"

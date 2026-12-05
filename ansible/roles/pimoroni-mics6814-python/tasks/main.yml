@@ -1,13 +1,26 @@
 - stat:
-    path: "{{ install_dir }}"
+    path: "{{ install_dir }}/.git"   # re-clone if a previous clone never completed
   register: mics6814
 
-- name: install i2c-tools
-  shell: sudo apt-get install i2c-tools
-  
+- name: create install dir owned by pi (/opt is root-owned on fresh images)
+  file:
+    path: "{{ install_dir }}"
+    state: directory
+    owner: pi
+    group: pi
+    mode: "0755"
+
+- name: install i2c-tools + venv support
+  apt:
+    name: [i2c-tools, python3-venv, python3-dev]   # python3-dev: psutil builds from source on armv6
+    state: present
+
+
 - name: enable i2c
-  shell: sudo raspi-config nonint do_i2c 0
-  
+  command: raspi-config nonint do_i2c 0
+  changed_when: false
+
+
 - when: mics6814.stat.exists == False
   become: true
   become_user: pi
@@ -36,6 +49,7 @@
       group: pi
     loop:
       - main.py
+    notify: restart mics6814-monitor
   
   - name: Copy mics6814-monitor.service to /etc/systemd/system/
     ansible.builtin.copy:
@@ -44,14 +58,32 @@
       owner: root
       group: root
       mode: '0644'
+    notify: restart mics6814-monitor
   
-  - name: Reload systemd daemon
+  - name: Render relay.env (broker + location)
+    ansible.builtin.copy:
+      dest: "{{ install_dir }}/relay.env"
+      owner: pi
+      group: pi
+      mode: '0644'
+      content: |
+        BROKER_HOST={{ mics6814_mqtt_broker_host }}
+        BROKER_PORT={{ mics6814_mqtt_broker_port }}
+        LOCATION={{ mics6814_location }}
+    notify: restart mics6814-monitor
+
+  - name: Seed location.lock (runtime override file read by main.py)
+    when: mics6814_location | length > 0
+    ansible.builtin.copy:
+      dest: "{{ install_dir }}/location.lock"
+      content: "{{ mics6814_location }}\n"
+      owner: pi
+      group: pi
+      force: false   # keep any location edited on the device
+
+  - name: Enable and start mics6814-monitor.service
     ansible.builtin.systemd:
+      name: mics6814-monitor.service
+      enabled: yes
+      state: started
       daemon_reload: yes
-  
-  #- name: Enable and start mics6814-monitor.service
-  #  ansible.builtin.systemd:
-  #    name: mics6814-monitor.service
-  #    enabled: yes
-  #    state: started
-  #
