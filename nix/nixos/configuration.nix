@@ -6,8 +6,11 @@
 # Bootstrap:
 #   1. Clone the setup repo: git clone <repo> ~/setup
 #   2. Create /etc/nix/user-config.nix from user-config.nix.example
-#   3. sudo nixos-rebuild switch
-#   4. home-manager switch   (as regular user)
+#      (or symlink it to a private copy, e.g. ~/dot/user-config.nix)
+#   3. sudo ln -sf ~/setup/nix/nixos/configuration.nix /etc/nixos/configuration.nix
+#      (keep the machine's own /etc/nixos/hardware-configuration.nix)
+#   4. sudo nixos-rebuild switch
+#   5. home-manager switch   (as regular user)
 
 { config, pkgs, lib, ... }:
 
@@ -48,8 +51,11 @@ let
     else lib.concatMap (tag: tagMap.${tag}) (userConfig.tags or []);
 
 in {
+  # Absolute / setupPath-based paths: this file is normally reached through the
+  # /etc/nixos/configuration.nix symlink, so `./` would be ambiguous.
   imports = [
-    ./hardware-configuration.nix
+    /etc/nixos/hardware-configuration.nix
+    (toPath "nix/nixos/lan-dyndns.nix")
   ];
 
   # ---------------------------------------------------------------------------
@@ -64,6 +70,14 @@ in {
   # ---------------------------------------------------------------------------
   networking.hostName = userConfig.hostName or "nixos";
   networking.networkmanager.enable = true;
+  networking.firewall.allowedTCPPorts = userConfig.openTCPPorts or [];
+
+  # <hostName>.home.arpa self-registration (nix/nixos/lan-dyndns.nix).
+  # The TSIG key stays outside the repo and the store; see user-config example.
+  services.lanDyndns = {
+    enable  = userConfig.lanDyndns.enable or false;
+    keyFile = userConfig.lanDyndns.keyFile or "/etc/lan-dyndns.key";
+  };
 
   # ---------------------------------------------------------------------------
   # Locale & timezone — read from user-config
@@ -121,6 +135,8 @@ in {
     settings = {
       PasswordAuthentication = false;
       PermitRootLogin        = "no";
+    } // lib.optionalAttrs (userConfig ? sshAgentForwarding) {
+      AllowAgentForwarding = userConfig.sshAgentForwarding;   # unset = sshd default
     };
   };
 
@@ -136,6 +152,11 @@ in {
   # Tailscale VPN — controlled by userConfig.tailscaleEnabled
   # ---------------------------------------------------------------------------
   services.tailscale.enable = userConfig.tailscaleEnabled or false;
+
+  # ---------------------------------------------------------------------------
+  # iPhone file transfer (usbmuxd + ifuse) — controlled by userConfig.iphoneSupport
+  # ---------------------------------------------------------------------------
+  services.usbmuxd.enable = userConfig.iphoneSupport or false;
 
   # ---------------------------------------------------------------------------
   # WireGuard VPN — controlled by userConfig.wireguardEnabled
@@ -154,12 +175,16 @@ in {
   # ---------------------------------------------------------------------------
   nixpkgs.config.allowUnfree = true;
 
+  # Run unpatched dynamic binaries (prebuilt tools, language-server downloads).
+  programs.nix-ld.enable = userConfig.nixLd or false;
+
   # ---------------------------------------------------------------------------
   # System packages
   # ---------------------------------------------------------------------------
   environment.systemPackages = [
     pkgs.home-manager   # standalone home-manager for user environment setup
   ]
+  ++ lib.optionals (userConfig.iphoneSupport or false) [ pkgs.libimobiledevice pkgs.ifuse ]
   ++ utilPkgs
   ++ extraPkgs;
 

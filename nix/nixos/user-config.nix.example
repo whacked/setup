@@ -45,6 +45,26 @@
   wireguardEnabled  = false;
 
   # ---------------------------------------------------------------------------
+  # LAN dyndns — register <hostName>.home.arpa on the DiskStation DNS
+  # (nix/nixos/lan-dyndns.nix). keyFile is the DSM-exported BIND key block,
+  # mode 0600, kept OUTSIDE the repo; it is read at runtime, never copied into
+  # the Nix store. On Tailscale machines, *.home.arpa resolution comes from the
+  # tailnet split-DNS route (admin console), not from this module.
+  # ---------------------------------------------------------------------------
+  # lanDyndns = {
+  #   enable  = true;
+  #   keyFile = "/home/someUser/dot/lan-dyndns.key";
+  # };
+
+  # ---------------------------------------------------------------------------
+  # Optional machine features (all default off)
+  # ---------------------------------------------------------------------------
+  # openTCPPorts       = [ 8080 ];   # networking.firewall.allowedTCPPorts
+  # sshAgentForwarding = true;       # sshd AllowAgentForwarding
+  # iphoneSupport      = true;       # usbmuxd + libimobiledevice + ifuse
+  # nixLd              = true;       # programs.nix-ld
+
+  # ---------------------------------------------------------------------------
   # Package modules — list the .nix files to include.
   # Packages are installed at the system level (environment.systemPackages).
   # home-manager will add user-level packages and dotfile management on top.
