@@ -15,7 +15,6 @@ with pkgs; [
     babashka
     delta
     dos2unix
-    herdr
     gnuplot
     go
     leiningen
