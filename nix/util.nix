@@ -33,6 +33,7 @@ with pkgs; [
     binutils
     broot
     bzip2
+    chafa
     coreutils
     # croc  # no longer easy to use, back to wormhole
     crudini  # ini file CRUD
